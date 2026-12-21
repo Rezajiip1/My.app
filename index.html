@@ -1,0 +1,682 @@
+<!DOCTYPE html>
+<html lang="fa" dir="rtl">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>GiftDiamonds</title>
+  <script src="https://telegram.org/js/telegram-web-app.js"></script>
+  <script src="/socket.io/socket.io.js"></script>
+  <style>
+    :root {
+      --bg: #0b0f1a;
+      --card: #151a2a;
+      --blue: #2b6cff;
+      --text: #e8eefc;
+      --muted: #8b9bb8;
+    }
+    * { margin:0; padding:0; box-sizing:border-box; -webkit-tap-highlight-color:transparent; font-family:'Segoe UI',Tahoma,sans-serif; }
+    body { background:var(--bg); color:var(--text); min-height:100vh; overflow-x:hidden; user-select:none; }
+
+    .header {
+      position:sticky; top:0; z-index:100;
+      background:rgba(11,15,26,0.97); backdrop-filter:blur(12px);
+      padding:12px 16px; display:flex; align-items:center; justify-content:space-between;
+      border-bottom:1px solid rgba(255,255,255,0.06);
+    }
+    .header-left { display:flex; align-items:center; gap:10px; }
+    .back-btn {
+      background:#1e2438; border:none; color:white; width:36px; height:36px;
+      border-radius:50%; font-size:18px; cursor:pointer; display:none; align-items:center; justify-content:center;
+    }
+    .logo { font-weight:700; font-size:16px; display:flex; align-items:center; gap:6px; }
+    .balance-box {
+      display:flex; align-items:center; gap:6px; background:#1e2438;
+      padding:6px 14px; border-radius:20px; font-weight:600; font-size:14px;
+    }
+    .balance-box span:first-child { color:#00d4ff; }
+
+    .screen { display:none; padding-bottom:100px; min-height:calc(100vh - 60px); }
+    .screen.active { display:block; }
+
+    .home-title { text-align:center; padding:30px 16px 10px; font-size:20px; font-weight:700; }
+    .home-sub { text-align:center; color:var(--muted); font-size:13px; margin-bottom:20px; }
+    .online-badge {
+      text-align:center; margin-bottom:24px;
+    }
+    .online-badge span {
+      background:rgba(29,185,84,0.15); color:#4ade80; padding:6px 14px;
+      border-radius:20px; font-size:12px; font-weight:600;
+    }
+    .games-row { display:flex; gap:16px; padding:0 20px; justify-content:center; }
+    .game-card {
+      flex:1; max-width:160px; background:var(--card); border-radius:20px; overflow:hidden;
+      cursor:pointer; transition:transform 0.15s; border:1px solid rgba(255,255,255,0.06);
+    }
+    .game-card:active { transform:scale(0.96); }
+    .game-card .top { height:120px; display:flex; align-items:center; justify-content:center; font-size:52px; }
+    .game-card.rocket .top { background:linear-gradient(135deg,#ff2d55,#ff6b35); }
+    .game-card.arena .top { background:linear-gradient(135deg,#8b5cf6,#ec4899); }
+    .game-card .bottom { padding:14px 10px; text-align:center; font-weight:700; font-size:15px; }
+    .game-card .players-count { font-size:11px; color:var(--muted); margin-top:4px; font-weight:500; }
+
+    .multi-bar { display:flex; gap:8px; padding:12px 16px; overflow-x:auto; scrollbar-width:none; }
+    .multi-bar::-webkit-scrollbar { display:none; }
+    .multi-chip { background:#1e2438; color:var(--muted); padding:6px 14px; border-radius:20px; font-size:13px; font-weight:600; white-space:nowrap; }
+    .multi-chip.active { background:var(--blue); color:white; }
+
+    .crash-area {
+      height:200px; display:flex; flex-direction:column; align-items:center; justify-content:center;
+      background:radial-gradient(ellipse at center,#12182a 0%,#0b0f1a 70%);
+    }
+    .crash-rocket { font-size:52px; transition:transform 0.1s linear; filter:drop-shadow(0 0 18px #00d4ff); }
+    .crash-multi { font-size:42px; font-weight:800; margin-top:8px; color:#4ade80; text-shadow:0 0 25px rgba(74,222,128,0.45); }
+    .crash-status { color:var(--muted); font-size:13px; margin-top:6px; }
+
+    .bet-section { padding:0 16px 10px; }
+    .bet-label { font-size:13px; color:var(--muted); margin-bottom:6px; }
+    .bet-input {
+      width:100%; background:#1e2438; border:1px solid rgba(255,255,255,0.08);
+      border-radius:12px; padding:12px 14px; color:white; font-size:16px; font-weight:600; outline:none;
+    }
+    .bet-input:focus { border-color:var(--blue); }
+    .quick-bets { display:flex; gap:6px; margin-top:8px; }
+    .quick-bet {
+      flex:1; background:#1e2438; border:none; color:var(--text); padding:8px 0;
+      border-radius:10px; font-size:12px; font-weight:600; cursor:pointer;
+    }
+    .quick-bet:active { background:#2a334d; }
+
+    .main-btn {
+      display:block; width:calc(100% - 32px); margin:8px auto 14px;
+      background:linear-gradient(135deg,#2b6cff,#1a4fd8); border:none; color:white;
+      padding:15px; border-radius:50px; font-size:16px; font-weight:700; cursor:pointer;
+      box-shadow:0 6px 20px rgba(43,108,255,0.3);
+    }
+    .main-btn:active { transform:scale(0.98); }
+    .main-btn.cashout { background:linear-gradient(135deg,#1db954,#0f9d58); }
+    .main-btn.add-bet { background:linear-gradient(135deg,#f59e0b,#d97706); }
+    .main-btn:disabled { opacity:0.45; cursor:not-allowed; transform:none; }
+
+    .players-box { background:var(--card); margin:0 16px 16px; border-radius:16px; overflow:hidden; }
+    .players-header {
+      padding:11px 16px; display:flex; justify-content:space-between; align-items:center;
+      border-bottom:1px solid rgba(255,255,255,0.05); font-size:13px; color:var(--muted);
+    }
+    .player-row {
+      display:flex; align-items:center; padding:10px 16px; gap:12px;
+      border-bottom:1px solid rgba(255,255,255,0.03);
+    }
+    .player-row:last-child { border-bottom:none; }
+    .avatar {
+      width:34px; height:34px; border-radius:50%; display:flex; align-items:center;
+      justify-content:center; font-weight:700; font-size:13px; color:white; flex-shrink:0;
+    }
+    .player-info { flex:1; min-width:0; }
+    .player-name { font-size:13px; font-weight:600; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+    .player-sub { font-size:11px; color:var(--muted); }
+    .player-amount { font-weight:700; font-size:13px; color:#00d4ff; }
+    .player-amount.win { color:#4ade80; }
+
+    /* Arena */
+    .arena-top-info { display:flex; justify-content:space-between; padding:10px 16px; font-size:13px; }
+    .arena-top-info span { background:#1e2438; padding:5px 12px; border-radius:20px; }
+    .arena-board-wrap { margin:8px 16px; position:relative; }
+    .arena-square {
+      width:100%; aspect-ratio:1; max-height:300px; border-radius:18px; overflow:hidden;
+      position:relative; background:#1a2238; border:2px solid rgba(255,255,255,0.08);
+    }
+    .arena-canvas { width:100%; height:100%; display:block; }
+    .arena-timer-circle {
+      position:absolute; top:50%; left:50%; transform:translate(-50%,-50%);
+      width:64px; height:64px; border-radius:50%; background:rgba(0,0,0,0.75);
+      border:3px solid #00d4ff; display:flex; align-items:center; justify-content:center;
+      font-size:24px; font-weight:800; color:white; z-index:20; pointer-events:none;
+    }
+    .arena-ball {
+      position:absolute; width:22px; height:22px; border-radius:50%;
+      background:radial-gradient(circle at 30% 30%,#fff,#00d4ff 60%,#0066aa);
+      box-shadow:0 0 12px #00d4ff,0 0 4px #fff; z-index:15; pointer-events:none;
+    }
+    .arena-status { text-align:center; font-size:13px; color:var(--muted); padding:6px 16px 0; }
+
+    .toast {
+      position:fixed; top:70px; left:50%; transform:translateX(-50%);
+      background:#1db954; color:white; padding:10px 22px; border-radius:30px;
+      font-size:13px; font-weight:600; z-index:400; opacity:0; transition:0.3s;
+      pointer-events:none; white-space:nowrap;
+    }
+    .toast.show { opacity:1; }
+    .toast.err { background:#e74c3c; }
+
+    .bottom-nav {
+      position:fixed; bottom:0; left:0; right:0;
+      background:rgba(15,20,35,0.97); backdrop-filter:blur(12px);
+      display:flex; justify-content:space-around; padding:10px 0 18px;
+      border-top:1px solid rgba(255,255,255,0.06); z-index:200;
+    }
+    .nav-item {
+      display:flex; flex-direction:column; align-items:center; gap:3px;
+      color:var(--muted); font-size:11px; cursor:pointer; padding:4px 16px;
+    }
+    .nav-item.active { color:#00d4ff; }
+    .nav-item .icon { font-size:22px; }
+
+    .conn-status {
+      position:fixed; bottom:70px; left:50%; transform:translateX(-50%);
+      background:rgba(0,0,0,0.7); color:#aaa; font-size:11px; padding:4px 12px;
+      border-radius:20px; z-index:150;
+    }
+  </style>
+</head>
+<body>
+  <div class="header">
+    <div class="header-left">
+      <button class="back-btn" id="backBtn" onclick="goHome()">←</button>
+      <div class="logo">💎 GiftDiamonds</div>
+    </div>
+    <div class="balance-box">
+      <span>💎</span>
+      <span id="balanceText">1000</span>
+    </div>
+  </div>
+
+  <div class="toast" id="toast"></div>
+  <div class="conn-status" id="connStatus">در حال اتصال...</div>
+
+  <!-- HOME -->
+  <div class="screen active" id="home">
+    <div class="home-title">انتخاب بازی</div>
+    <div class="home-sub">کاربران واقعی تلگرام با هم بازی می‌کنند</div>
+    <div class="online-badge"><span id="myName">...</span></div>
+    <div class="games-row">
+      <div class="game-card rocket" onclick="openCrash()">
+        <div class="top">🚀</div>
+        <div class="bottom">موشک<div class="players-count" id="crashOnline">۰ بازیکن</div></div>
+      </div>
+      <div class="game-card arena" onclick="openArena()">
+        <div class="top">⚔️</div>
+        <div class="bottom">آرنا<div class="players-count" id="arenaOnline">۰ بازیکن</div></div>
+      </div>
+    </div>
+  </div>
+
+  <!-- CRASH -->
+  <div class="screen" id="crash">
+    <div class="multi-bar" id="multiBar">
+      <div class="multi-chip active">x1.00</div>
+      <div class="multi-chip">x1.50</div>
+      <div class="multi-chip">x2.00</div>
+      <div class="multi-chip">x3.00</div>
+      <div class="multi-chip">x5.00</div>
+      <div class="multi-chip">x10</div>
+    </div>
+    <div class="crash-area">
+      <div class="crash-rocket" id="rocket">🚀</div>
+      <div class="crash-multi" id="crashMulti">1.00x</div>
+      <div class="crash-status" id="crashStatus">در انتظار بازیکنان واقعی...</div>
+    </div>
+    <div class="bet-section">
+      <div class="bet-label">مبلغ شرط (الماس)</div>
+      <input type="number" class="bet-input" id="crashBetInput" value="50" min="1" />
+      <div class="quick-bets">
+        <button class="quick-bet" onclick="setCrashBet(10)">۱۰</button>
+        <button class="quick-bet" onclick="setCrashBet(25)">۲۵</button>
+        <button class="quick-bet" onclick="setCrashBet(50)">۵۰</button>
+        <button class="quick-bet" onclick="setCrashBet(100)">۱۰۰</button>
+        <button class="quick-bet" onclick="setCrashBet(200)">۲۰۰</button>
+      </div>
+    </div>
+    <button class="main-btn" id="crashBtn" onclick="crashAction()">شرط‌بندی کنید</button>
+    <div class="players-box">
+      <div class="players-header">
+        <span>شرکت‌کنندگان واقعی (<span id="crashCount">0</span>)</span>
+        <span>مبلغ</span>
+      </div>
+      <div id="crashPlayers"></div>
+    </div>
+  </div>
+
+  <!-- ARENA -->
+  <div class="screen" id="arena">
+    <div class="arena-top-info">
+      <span>مجموع: <b id="arenaTotal">0</b> 💎</span>
+      <span id="arenaPhaseText">در انتظار...</span>
+    </div>
+    <div class="arena-board-wrap">
+      <div class="arena-square" id="arenaSquare">
+        <canvas class="arena-canvas" id="arenaCanvas"></canvas>
+        <div class="arena-timer-circle" id="arenaTimerCircle">۲۰</div>
+        <div class="arena-ball" id="arenaBall" style="display:none;"></div>
+      </div>
+    </div>
+    <div class="arena-status" id="arenaStatus">مبلغ را وارد کنید و شرکت کنید</div>
+    <div class="bet-section">
+      <div class="bet-label">مبلغ شرط / اضافه کردن</div>
+      <input type="number" class="bet-input" id="arenaBetInput" value="50" min="1" />
+      <div class="quick-bets">
+        <button class="quick-bet" onclick="setArenaBet(10)">۱۰</button>
+        <button class="quick-bet" onclick="setArenaBet(25)">۲۵</button>
+        <button class="quick-bet" onclick="setArenaBet(50)">۵۰</button>
+        <button class="quick-bet" onclick="setArenaBet(100)">۱۰۰</button>
+        <button class="quick-bet" onclick="setArenaBet(200)">۲۰۰</button>
+      </div>
+    </div>
+    <button class="main-btn" id="arenaBtn" onclick="arenaAction()">شرکت در آرنا</button>
+    <div class="players-box">
+      <div class="players-header">
+        <span>شرکت‌کنندگان واقعی (<span id="arenaCount">0</span>)</span>
+        <span>مبلغ</span>
+      </div>
+      <div id="arenaPlayers"></div>
+    </div>
+  </div>
+
+  <div class="bottom-nav">
+    <div class="nav-item active" onclick="goHome()"><div class="icon">🏠</div><div>خانه</div></div>
+    <div class="nav-item" onclick="openCrash()"><div class="icon">🚀</div><div>موشک</div></div>
+    <div class="nav-item" onclick="openArena()"><div class="icon">⚔️</div><div>آرنا</div></div>
+  </div>
+
+<script>
+  // ========== Socket & Auth ==========
+  const socket = io();
+  let balance = 1000;
+  let myId = null;
+  let myUsername = 'کاربر';
+  let currentScreen = 'home';
+
+  // Crash local state
+  let crashPhase = 'waiting';
+  let crashMulti = 1;
+  let crashBetPlaced = false;
+  let crashBetAmount = 0;
+
+  // Arena local state
+  let arenaPhase = 'waiting';
+  let arenaJoined = false;
+  let arenaPlayers = [];
+  let arenaBallAnim = null;
+
+  // Telegram
+  if (window.Telegram?.WebApp) {
+    Telegram.WebApp.ready();
+    Telegram.WebApp.expand();
+    const tgUser = Telegram.WebApp.initDataUnsafe?.user;
+    if (tgUser) {
+      myId = tgUser.id;
+      myUsername = tgUser.username ? '@' + tgUser.username : (tgUser.first_name || 'User');
+      document.getElementById('myName').textContent = myUsername;
+      socket.emit('auth', {
+        id: tgUser.id,
+        username: tgUser.username || null,
+        first_name: tgUser.first_name || ''
+      });
+    } else {
+      // fallback for browser test
+      myId = 'test_' + Math.floor(Math.random()*10000);
+      myUsername = '@testuser' + Math.floor(Math.random()*100);
+      document.getElementById('myName').textContent = myUsername + ' (تست)';
+      socket.emit('auth', { id: myId, username: myUsername.replace('@',''), first_name: 'Test' });
+    }
+  } else {
+    myId = 'browser_' + Math.floor(Math.random()*10000);
+    myUsername = '@browser' + Math.floor(Math.random()*100);
+    document.getElementById('myName').textContent = myUsername + ' (مرورگر)';
+    socket.emit('auth', { id: myId, username: myUsername.replace('@',''), first_name: 'Browser' });
+  }
+
+  socket.on('connect', () => {
+    document.getElementById('connStatus').textContent = '🟢 متصل';
+    setTimeout(() => document.getElementById('connStatus').style.display = 'none', 2000);
+  });
+  socket.on('disconnect', () => {
+    document.getElementById('connStatus').style.display = 'block';
+    document.getElementById('connStatus').textContent = '🔴 قطع شد - در حال اتصال مجدد...';
+  });
+  socket.on('auth_ok', (data) => {
+    balance = data.balance;
+    updateBalance();
+    if (data.username) {
+      myUsername = data.username;
+      document.getElementById('myName').textContent = myUsername;
+    }
+  });
+  socket.on('balance_update', (b) => { balance = b; updateBalance(); });
+  socket.on('error_msg', (msg) => showToast(msg, true));
+
+  function updateBalance() { document.getElementById('balanceText').textContent = balance; }
+  function showToast(msg, isErr=false) {
+    const t = document.getElementById('toast');
+    t.textContent = msg;
+    t.className = 'toast show' + (isErr ? ' err' : '');
+    setTimeout(() => t.classList.remove('show'), 2500);
+  }
+  function goHome() { showScreen('home'); }
+  function showScreen(id) {
+    document.querySelectorAll('.screen').forEach(s => s.classList.remove('active'));
+    document.getElementById(id).classList.add('active');
+    currentScreen = id;
+    document.getElementById('backBtn').style.display = id === 'home' ? 'none' : 'flex';
+    document.querySelectorAll('.nav-item').forEach(n => n.classList.remove('active'));
+    if (id === 'home') document.querySelectorAll('.nav-item')[0].classList.add('active');
+    if (id === 'crash') document.querySelectorAll('.nav-item')[1].classList.add('active');
+    if (id === 'arena') document.querySelectorAll('.nav-item')[2].classList.add('active');
+  }
+  function setCrashBet(v) { document.getElementById('crashBetInput').value = v; }
+  function setArenaBet(v) { document.getElementById('arenaBetInput').value = v; }
+
+  // ========== CRASH ==========
+  function openCrash() {
+    showScreen('crash');
+    socket.emit('crash_join');
+  }
+
+  socket.on('crash_state', (data) => {
+    crashPhase = data.phase;
+    crashMulti = data.multi;
+    document.getElementById('crashMulti').textContent = data.multi.toFixed(2) + 'x';
+    renderCrashPlayers(data.players || []);
+    if (data.phase === 'waiting') {
+      document.getElementById('crashStatus').textContent = 'در انتظار بازیکنان واقعی...';
+      document.getElementById('crashBtn').textContent = 'شرط‌بندی کنید';
+      document.getElementById('crashBtn').disabled = false;
+      document.getElementById('crashBetInput').disabled = false;
+      crashBetPlaced = false;
+    }
+  });
+
+  socket.on('crash_players', (players) => {
+    renderCrashPlayers(players);
+    document.getElementById('crashOnline').textContent = players.length + ' بازیکن';
+  });
+
+  socket.on('crash_start', () => {
+    crashPhase = 'flying';
+    document.getElementById('crashStatus').textContent = 'پرواز موشک...';
+    document.getElementById('crashMulti').style.color = '#4ade80';
+    document.getElementById('rocket').style.transform = 'translateY(0)';
+    if (crashBetPlaced) {
+      document.getElementById('crashBtn').textContent = 'برداشت کنید';
+      document.getElementById('crashBtn').classList.add('cashout');
+      document.getElementById('crashBtn').disabled = false;
+    } else {
+      document.getElementById('crashBtn').disabled = true;
+    }
+  });
+
+  socket.on('crash_multi', (m) => {
+    crashMulti = m;
+    document.getElementById('crashMulti').textContent = m.toFixed(2) + 'x';
+    document.getElementById('rocket').style.transform = `translateY(-${Math.min((m-1)*18, 90)}px)`;
+    const chips = document.querySelectorAll('#multiBar .multi-chip');
+    chips.forEach(c => c.classList.remove('active'));
+    if (m < 1.5) chips[0].classList.add('active');
+    else if (m < 2) chips[1].classList.add('active');
+    else if (m < 3) chips[2].classList.add('active');
+    else if (m < 5) chips[3].classList.add('active');
+    else if (m < 10) chips[4].classList.add('active');
+    else chips[5].classList.add('active');
+  });
+
+  socket.on('crash_crashed', (m) => {
+    crashPhase = 'crashed';
+    document.getElementById('crashMulti').style.color = '#e74c3c';
+    document.getElementById('crashStatus').textContent = '💥 سقوط کرد!';
+    document.getElementById('rocket').style.transform = 'translateY(20px) rotate(40deg)';
+    if (crashBetPlaced) {
+      document.getElementById('crashBtn').textContent = 'باختید';
+      document.getElementById('crashBtn').classList.remove('cashout');
+      showToast('سقوط کرد!', true);
+    }
+    crashBetPlaced = false;
+  });
+
+  socket.on('crash_reset', () => {
+    crashPhase = 'waiting';
+    crashBetPlaced = false;
+    document.getElementById('crashMulti').textContent = '1.00x';
+    document.getElementById('crashMulti').style.color = '#4ade80';
+    document.getElementById('rocket').style.transform = 'translateY(0) rotate(0)';
+    document.getElementById('crashStatus').textContent = 'در انتظار بازیکنان واقعی...';
+    document.getElementById('crashBtn').textContent = 'شرط‌بندی کنید';
+    document.getElementById('crashBtn').classList.remove('cashout');
+    document.getElementById('crashBtn').disabled = false;
+    document.getElementById('crashBetInput').disabled = false;
+  });
+
+  socket.on('crash_win', (data) => {
+    showToast(`🎉 +${data.amount} الماس (x${data.multi.toFixed(2)})`);
+    document.getElementById('crashBtn').textContent = `بردید! +${data.amount}`;
+    document.getElementById('crashBtn').classList.add('cashout');
+    document.getElementById('crashBtn').disabled = true;
+    crashBetPlaced = false;
+  });
+
+  function renderCrashPlayers(players) {
+    const box = document.getElementById('crashPlayers');
+    let html = '';
+    players.forEach(p => {
+      const isMe = String(p.id) === String(myId);
+      html += `<div class="player-row">
+        <div class="avatar" style="background:${p.color || '#2b6cff'}">${isMe ? 'ش' : (p.username||'?')[0]}</div>
+        <div class="player-info">
+          <div class="player-name">${isMe ? 'شما ('+p.username+')' : p.username}</div>
+          <div class="player-sub">${p.cashed ? 'برداشت x'+p.multi.toFixed(2) : 'در بازی'}</div>
+        </div>
+        <div class="player-amount ${p.cashed ? 'win' : ''}">${p.amount} 💎</div>
+      </div>`;
+    });
+    box.innerHTML = html || '<div style="padding:16px;text-align:center;color:#8b9bb8;font-size:13px">هنوز کسی شرکت نکرده</div>';
+    document.getElementById('crashCount').textContent = players.length;
+  }
+
+  function crashAction() {
+    if (crashPhase === 'waiting' && !crashBetPlaced) {
+      const amount = parseInt(document.getElementById('crashBetInput').value);
+      if (!amount || amount < 1) return showToast('مبلغ معتبر وارد کنید', true);
+      socket.emit('crash_bet', amount);
+      crashBetPlaced = true;
+      crashBetAmount = amount;
+      document.getElementById('crashBetInput').disabled = true;
+      document.getElementById('crashBtn').textContent = 'در انتظار شروع...';
+      document.getElementById('crashBtn').disabled = true;
+    } else if (crashPhase === 'flying' && crashBetPlaced) {
+      socket.emit('crash_cashout');
+    }
+  }
+
+  // ========== ARENA ==========
+  function openArena() {
+    showScreen('arena');
+    socket.emit('arena_join_room');
+  }
+
+  socket.on('arena_state', (data) => {
+    arenaPhase = data.phase;
+    arenaPlayers = data.players || [];
+    document.getElementById('arenaTotal').textContent = data.total || 0;
+    document.getElementById('arenaTimerCircle').textContent = data.timeLeft || 20;
+    updateArenaUI();
+    if (data.phase === 'waiting') {
+      arenaJoined = false;
+      document.getElementById('arenaBtn').textContent = 'شرکت در آرنا';
+      document.getElementById('arenaBtn').className = 'main-btn';
+      document.getElementById('arenaBtn').disabled = false;
+      document.getElementById('arenaBetInput').disabled = false;
+      document.getElementById('arenaTimerCircle').style.display = 'flex';
+      document.getElementById('arenaBall').style.display = 'none';
+    }
+  });
+
+  socket.on('arena_update', (data) => {
+    arenaPlayers = data.players || [];
+    document.getElementById('arenaTotal').textContent = data.total || 0;
+    arenaPhase = data.phase;
+    if (data.timeLeft !== undefined) document.getElementById('arenaTimerCircle').textContent = data.timeLeft;
+    updateArenaUI();
+  });
+
+  socket.on('arena_countdown_start', (data) => {
+    arenaPhase = 'countdown';
+    document.getElementById('arenaPhaseText').textContent = 'شمارش معکوس';
+    document.getElementById('arenaStatus').textContent = 'می‌توانید شرط اضافه کنید';
+    document.getElementById('arenaTimerCircle').textContent = data.timeLeft;
+  });
+
+  socket.on('arena_tick', (t) => {
+    document.getElementById('arenaTimerCircle').textContent = t;
+  });
+
+  socket.on('arena_rolling', () => {
+    arenaPhase = 'rolling';
+    document.getElementById('arenaPhaseText').textContent = 'در حال انجام...';
+    document.getElementById('arenaStatus').textContent = 'گوی در حال چرخش...';
+    document.getElementById('arenaTimerCircle').style.display = 'none';
+    document.getElementById('arenaBtn').disabled = true;
+    startBallAnimation();
+  });
+
+  socket.on('arena_result', (data) => {
+    arenaPhase = 'result';
+    document.getElementById('arenaPhaseText').textContent = 'برنده مشخص شد';
+    document.getElementById('arenaStatus').textContent = '🏆 برنده: ' + data.winnerName;
+    if (String(data.winnerId) === String(myId)) {
+      // already handled by arena_you_won
+    } else {
+      showToast('برنده: ' + data.winnerName);
+    }
+  });
+
+  socket.on('arena_you_won', (pot) => {
+    showToast('🎉 شما برنده شدید! +' + pot + ' الماس');
+  });
+
+  socket.on('arena_reset', () => {
+    arenaPhase = 'waiting';
+    arenaJoined = false;
+    arenaPlayers = [];
+    document.getElementById('arenaBtn').textContent = 'شرکت در آرنا';
+    document.getElementById('arenaBtn').className = 'main-btn';
+    document.getElementById('arenaBtn').disabled = false;
+    document.getElementById('arenaBetInput').disabled = false;
+    document.getElementById('arenaTimerCircle').style.display = 'flex';
+    document.getElementById('arenaTimerCircle').textContent = '۲۰';
+    document.getElementById('arenaBall').style.display = 'none';
+    document.getElementById('arenaPhaseText').textContent = 'در انتظار...';
+    document.getElementById('arenaStatus').textContent = 'مبلغ را وارد کنید و شرکت کنید';
+    document.getElementById('arenaTotal').textContent = '0';
+    if (arenaBallAnim) cancelAnimationFrame(arenaBallAnim);
+    updateArenaUI();
+  });
+
+  function updateArenaUI() {
+    document.getElementById('arenaOnline').textContent = arenaPlayers.length + ' بازیکن';
+    document.getElementById('arenaCount').textContent = arenaPlayers.length;
+    drawArena();
+    renderArenaPlayers();
+  }
+
+  function renderArenaPlayers() {
+    const box = document.getElementById('arenaPlayers');
+    let html = '';
+    const sorted = [...arenaPlayers].sort((a,b) => b.amount - a.amount);
+    sorted.forEach(p => {
+      const isMe = String(p.id) === String(myId);
+      html += `<div class="player-row">
+        <div class="avatar" style="background:${p.color}">${isMe ? 'ش' : (p.username||'?')[0]}</div>
+        <div class="player-info"><div class="player-name">${isMe ? 'شما ('+p.username+')' : p.username}</div></div>
+        <div class="player-amount">${p.amount} 💎</div>
+      </div>`;
+    });
+    box.innerHTML = html || '<div style="padding:16px;text-align:center;color:#8b9bb8;font-size:13px">هنوز کسی شرکت نکرده</div>';
+  }
+
+  function drawArena() {
+    const canvas = document.getElementById('arenaCanvas');
+    const square = document.getElementById('arenaSquare');
+    const size = square.clientWidth || 300;
+    canvas.width = size;
+    canvas.height = size;
+    const ctx = canvas.getContext('2d');
+    ctx.clearRect(0,0,size,size);
+
+    if (arenaPlayers.length === 0) {
+      ctx.fillStyle = '#1a2238';
+      ctx.fillRect(0,0,size,size);
+      return;
+    }
+    const total = arenaPlayers.reduce((s,p) => s + p.amount, 0);
+    let start = -Math.PI/2;
+    arenaPlayers.forEach(p => {
+      const slice = (p.amount / total) * Math.PI * 2;
+      ctx.beginPath();
+      ctx.moveTo(size/2, size/2);
+      ctx.arc(size/2, size/2, size*0.68, start, start+slice);
+      ctx.closePath();
+      ctx.fillStyle = p.color;
+      ctx.fill();
+
+      const mid = start + slice/2;
+      const r = size * 0.4;
+      const ax = size/2 + Math.cos(mid)*r;
+      const ay = size/2 + Math.sin(mid)*r;
+      ctx.beginPath();
+      ctx.arc(ax, ay, 15, 0, Math.PI*2);
+      ctx.fillStyle = 'rgba(0,0,0,0.3)';
+      ctx.fill();
+      ctx.beginPath();
+      ctx.arc(ax, ay, 13, 0, Math.PI*2);
+      ctx.fillStyle = p.color;
+      ctx.fill();
+      ctx.fillStyle = '#fff';
+      ctx.font = 'bold 11px sans-serif';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      const isMe = String(p.id) === String(myId);
+      ctx.fillText(isMe ? 'ش' : (p.username||'?')[0], ax, ay);
+      start += slice;
+    });
+    ctx.beginPath();
+    ctx.arc(size/2, size/2, size*0.68, 0, Math.PI*2);
+    ctx.strokeStyle = 'rgba(255,255,255,0.12)';
+    ctx.lineWidth = 3;
+    ctx.stroke();
+  }
+
+  function startBallAnimation() {
+    const ball = document.getElementById('arenaBall');
+    ball.style.display = 'block';
+    const square = document.getElementById('arenaSquare');
+    const size = square.clientWidth;
+    const center = size/2;
+    let angle = 0, radius = 40, speed = 0.25, frames = 0;
+    function anim() {
+      frames++;
+      angle += speed;
+      speed *= 0.992;
+      radius = 40 + Math.sin(frames*0.08)*30 + frames*0.15;
+      if (radius > size*0.5) radius = size*0.5;
+      const x = center + Math.cos(angle)*radius - 11;
+      const y = center + Math.sin(angle)*radius - 11;
+      ball.style.left = x + 'px';
+      ball.style.top = y + 'px';
+      if (frames < 200) arenaBallAnim = requestAnimationFrame(anim);
+    }
+    anim();
+  }
+
+  function arenaAction() {
+    const amount = parseInt(document.getElementById('arenaBetInput').value);
+    if (!amount || amount < 1) return showToast('مبلغ معتبر وارد کنید', true);
+    socket.emit('arena_bet', amount);
+    if (!arenaJoined) {
+      arenaJoined = true;
+      document.getElementById('arenaBtn').textContent = 'اضافه کردن شرط';
+      document.getElementById('arenaBtn').classList.add('add-bet');
+    }
+  }
+
+  updateBalance();
+</script>
+</body>
+</html>
