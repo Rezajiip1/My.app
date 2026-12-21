@@ -279,7 +279,10 @@
 
 <script>
   // ========== Socket & Auth ==========
-  const socket = io();
+  const socket = io('https://myapp-production-6f3a4558.up.railway.app', {
+  transports: ['websocket', 'polling'],
+  reconnection: true
+});
   let balance = 1000;
   let myId = null;
   let myUsername = 'کاربر';
