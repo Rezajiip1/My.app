@@ -66,7 +66,10 @@ TEXTS = {
     "fa": {
         "welcome": "سلام! به ربات شرط‌بندی خوش آمدید.",
         "profile": "👤 پروفایل\n\n🆔 آیدی: {uid}\n💰 موجودی: {balance} ⭐️\n🌐 زبان: فارسی",
-        "charge": "💳 شارژ موجودی\n\nمقدار استارز مورد نظر را انتخاب کنید:",
+        "charge": "💳 شارژ موجودی",
+        "charge_desc": "شارژ موجودی ربات با Telegram Stars",
+        "enter_topup_amount": "💳 شارژ موجودی\n\nلطفاً تعداد استارز مورد نظر را به صورت عدد وارد کنید (مثلاً 75):\n\nحداقل ۱ و حداکثر ۱۰۰۰۰ استارز",
+        "invalid_topup": "❌ ورودی نامعتبر. لطفاً یک عدد صحیح بین ۱ تا ۱۰۰۰۰ وارد کنید.",
         "games": "🎮 بازی‌ها\n\nیک بازی انتخاب کنید:",
         "withdraw": "💸 برداشت\n\nبرداشت فقط زمانی مجاز است که موجودی شما حداقل ۵۰ استارز باشد.\n۱۰٪ مالیات کسر می‌شود.\n\nموجودی فعلی: {balance} ⭐️",
         "withdraw_ok": "✅ درخواست برداشت ثبت شد.\nمبلغ ناخالص: {gross} ⭐️\nمالیات (۱۰٪): {tax} ⭐️\nمبلغ خالص: {net} ⭐️\n\nپس از تایید ادمین، مبلغ به شما پرداخت می‌شود.",
@@ -107,7 +110,10 @@ TEXTS = {
     "en": {
         "welcome": "Hello! Welcome to the betting bot.",
         "profile": "👤 Profile\n\n🆔 ID: {uid}\n💰 Balance: {balance} ⭐️\n🌐 Language: English",
-        "charge": "💳 Top up balance\n\nChoose amount of Stars:",
+        "charge": "💳 Top up balance",
+        "charge_desc": "Top up bot balance with Telegram Stars",
+        "enter_topup_amount": "💳 Top up balance\n\nPlease enter the number of Stars you want to buy (e.g. 75):\n\nMin 1, Max 10000 Stars",
+        "invalid_topup": "❌ Invalid input. Please enter an integer between 1 and 10000.",
         "games": "🎮 Games\n\nChoose a game:",
         "withdraw": "💸 Withdraw\n\nWithdrawal allowed only if balance ≥ 50 Stars.\n10% tax applies.\n\nCurrent balance: {balance} ⭐️",
         "withdraw_ok": "✅ Withdrawal requested.\nGross: {gross} ⭐️\nTax (10%): {tax} ⭐️\nNet: {net} ⭐️\n\nYou will be paid after admin approval.",
@@ -148,7 +154,10 @@ TEXTS = {
     "ru": {
         "welcome": "Здравствуйте! Добро пожаловать в бот ставок.",
         "profile": "👤 Профиль\n\n🆔 ID: {uid}\n💰 Баланс: {balance} ⭐️\n🌐 Язык: Русский",
-        "charge": "💳 Пополнить баланс\n\nВыберите сумму Stars:",
+        "charge": "💳 Пополнить баланс",
+        "charge_desc": "Пополнение баланса бота через Telegram Stars",
+        "enter_topup_amount": "💳 Пополнить баланс\n\nВведите желаемое количество Stars (например, 75):\n\nМин 1, Макс 10000 Stars",
+        "invalid_topup": "❌ Неверный ввод. Введите целое число от 1 до 10000.",
         "games": "🎮 Игры\n\nВыберите игру:",
         "withdraw": "💸 Вывод\n\nВывод возможен только при балансе ≥ 50 Stars.\nНалог 10%.\n\nТекущий баланс: {balance} ⭐️",
         "withdraw_ok": "✅ Заявка на вывод.\nБрутто: {gross} ⭐️\nНалог (10%): {tax} ⭐️\nНетто: {net} ⭐️\n\nОплата после подтверждения админом.",
@@ -311,6 +320,9 @@ async def on_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
                 pass
         return
 
+    # با هر کلیک روی دکمه، حالت انتظار شارژ لغو می‌شود
+    context.user_data["await_topup"] = False
+
     user = get_user(db, query.from_user.id)
 
     if data == "main":
@@ -335,25 +347,11 @@ async def on_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
         await query.edit_message_text(t(user, "games"), reply_markup=games_kb(user))
 
     elif data == "charge":
-        kb = [
-            [InlineKeyboardButton("⭐ 50", callback_data="pay_50"),
-             InlineKeyboardButton("⭐ 100", callback_data="pay_100")],
-            [InlineKeyboardButton("⭐ 200", callback_data="pay_200"),
-             InlineKeyboardButton("⭐ 500", callback_data="pay_500")],
-            [InlineKeyboardButton(t(user, "back"), callback_data="main")],
-        ]
-        await query.edit_message_text(t(user, "charge"), reply_markup=InlineKeyboardMarkup(kb))
-
-    elif data.startswith("pay_"):
-        amount = int(data.split("_")[1])
-        await context.bot.send_invoice(
-            chat_id=query.from_user.id,
-            title=f"{amount} Stars",
-            description=t(user, "charge"),
-            payload=f"topup_{amount}",
-            provider_token="",
-            currency="XTR",
-            prices=[LabeledPrice(label="Stars", amount=amount)],
+        context.user_data["await_amount"] = False
+        context.user_data["await_topup"] = True
+        await query.edit_message_text(
+            t(user, "enter_topup_amount"),
+            reply_markup=back_kb(user)
         )
 
     elif data == "withdraw":
@@ -457,7 +455,7 @@ async def on_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
         context.user_data["await_amount"] = True
         await query.message.reply_text(t(user, "choose_amount"))
 
-# ---------- پردازش مبلغ شرط + ارسال ایموجی واقعی ----------
+# ---------- پردازش پیام‌ها ----------
 def parse_choice(user, bet):
     if bet.startswith("bet_fb_"):
         c = bet.split("_")[-1]
@@ -477,6 +475,34 @@ async def on_message(update: Update, context: ContextTypes.DEFAULT_TYPE):
     db = load_db()
     user = get_user(db, update.effective_user.id)
 
+    # --- حالت ورود مبلغ دلخواه شارژ موجودی ---
+    if context.user_data.get("await_topup"):
+        raw = update.message.text.strip().replace(",", "")
+        try:
+            amount = int(raw)
+            if amount < 1 or amount > 10000:
+                raise ValueError
+        except ValueError:
+            await update.message.reply_text(
+                t(user, "invalid_topup"),
+                reply_markup=back_kb(user)
+            )
+            return
+
+        context.user_data["await_topup"] = False
+
+        await context.bot.send_invoice(
+            chat_id=update.effective_chat.id,
+            title=f"{amount} Stars",
+            description=t(user, "charge_desc"),
+            payload=f"topup_{amount}",
+            provider_token="",
+            currency="XTR",
+            prices=[LabeledPrice(label="Stars", amount=amount)],
+        )
+        return
+
+    # --- حالت ورود مبلغ شرط ---
     if not context.user_data.get("await_amount"):
         return
 
