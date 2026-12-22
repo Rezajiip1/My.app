@@ -1,16 +1,20 @@
 import json
 import os
-
-TOKEN = os.getenv("BOT_TOKEN")
-if not TOKEN:
-    raise RuntimeError("BOT_TOKEN environment variable is not set")
-import random
+import time
 from telegram import Update, InlineKeyboardButton, InlineKeyboardMarkup, LabeledPrice
 from telegram.ext import (
     Application, CommandHandler, CallbackQueryHandler,
     MessageHandler, PreCheckoutQueryHandler, filters, ContextTypes
 )
-DB_FILE = "users.json"
+
+# ---------- تنظیمات ----------
+TOKEN = os.getenv("BOT_TOKEN", "توکن_خودت_رو_اینجا_بذار")
+ADMIN_ID = int(os.getenv("ADMIN_ID", "0"))  # آیدی عددی خودت
+DB_FILE = os.getenv("DB_FILE", "users.json")
+
+def fmt(x):
+    """نمایش عدد بدون صفر اضافه، مثلا 1.0 بشه 1 و 1.50 بشه 1.5"""
+    return f"{round(float(x), 2):g}"
 
 # ---------- دیتابیس ----------
 def load_db():
@@ -26,9 +30,36 @@ def save_db(db):
 def get_user(db, uid):
     uid = str(uid)
     if uid not in db:
-        db[uid] = {"balance": 0.0, "lang": "fa", "pending_bet": None}
+        db[uid] = {
+            "balance": 0.0,
+            "lang": "fa",
+            "pending_bet": None,
+            "win_streak": 0,
+            "force_lose": False,
+        }
         save_db(db)
+    else:
+        db[uid].setdefault("balance", 0.0)
+        db[uid].setdefault("lang", "fa")
+        db[uid].setdefault("pending_bet", None)
+        db[uid].setdefault("win_streak", 0)
+        db[uid].setdefault("force_lose", False)
     return db[uid]
+
+def add_withdrawal(db, user_id, username, gross, tax, net):
+    if "_withdrawals" not in db:
+        db["_withdrawals"] = {}
+    wid = f"{user_id}_{int(time.time())}"
+    db["_withdrawals"][wid] = {
+        "user_id": user_id,
+        "username": username or "",
+        "gross": gross,
+        "tax": tax,
+        "net": net,
+        "status": "pending",
+    }
+    save_db(db)
+    return wid
 
 # ---------- ترجمه‌ها ----------
 TEXTS = {
@@ -38,7 +69,7 @@ TEXTS = {
         "charge": "💳 شارژ موجودی\n\nمقدار استارز مورد نظر را انتخاب کنید:",
         "games": "🎮 بازی‌ها\n\nیک بازی انتخاب کنید:",
         "withdraw": "💸 برداشت\n\nبرداشت فقط زمانی مجاز است که موجودی شما حداقل ۵۰ استارز باشد.\n۱۰٪ مالیات کسر می‌شود.\n\nموجودی فعلی: {balance} ⭐️",
-        "withdraw_ok": "✅ درخواست برداشت ثبت شد.\nمبلغ ناخالص: {gross} ⭐️\nمالیات (۱۰٪): {tax} ⭐️\nمبلغ خالص: {net} ⭐️",
+        "withdraw_ok": "✅ درخواست برداشت ثبت شد.\nمبلغ ناخالص: {gross} ⭐️\nمالیات (۱۰٪): {tax} ⭐️\nمبلغ خالص: {net} ⭐️\n\nپس از تایید ادمین، مبلغ به شما پرداخت می‌شود.",
         "withdraw_low": "❌ موجودی شما کمتر از ۵۰ استارز است. امکان برداشت وجود ندارد.",
         "football": "⚽ فوتبال\n\nپیش‌بینی کنید: توپ بیرونه یا گل؟ (ضریب ۱.۶)",
         "basketball": "🏀 بسکتبال\n\nپیش‌بینی کنید: توپ بیرونه یا گل؟ (ضریب ۱.۶)",
@@ -65,7 +96,6 @@ TEXTS = {
         "btn_basketball": "🏀 بسکتبال",
         "btn_dice": "🎲 تاس",
         "lang_choose": "زبان را انتخاب کنید:",
-        # فرمت نتیجه
         "win_msg": "⬆️ برد +{profit} ⭐️\n\nانتخاب شده : {choice}\nشرط: {bet} ⭐️\nموجودی: {balance} ⭐️",
         "lose_msg": "💀 می‌تونست +{potential} باشه ⭐️\n\nانتخاب شده:  {choice}\nشرط: {bet} ⭐️\nموجودی: {balance} ⭐️",
         "res_goal": "گل",
@@ -80,7 +110,7 @@ TEXTS = {
         "charge": "💳 Top up balance\n\nChoose amount of Stars:",
         "games": "🎮 Games\n\nChoose a game:",
         "withdraw": "💸 Withdraw\n\nWithdrawal allowed only if balance ≥ 50 Stars.\n10% tax applies.\n\nCurrent balance: {balance} ⭐️",
-        "withdraw_ok": "✅ Withdrawal requested.\nGross: {gross} ⭐️\nTax (10%): {tax} ⭐️\nNet: {net} ⭐️",
+        "withdraw_ok": "✅ Withdrawal requested.\nGross: {gross} ⭐️\nTax (10%): {tax} ⭐️\nNet: {net} ⭐️\n\nYou will be paid after admin approval.",
         "withdraw_low": "❌ Balance below 50 Stars. Withdrawal not allowed.",
         "football": "⚽ Football\n\nPredict: Out or Goal? (1.6x)",
         "basketball": "🏀 Basketball\n\nPredict: Out or Goal? (1.6x)",
@@ -121,7 +151,7 @@ TEXTS = {
         "charge": "💳 Пополнить баланс\n\nВыберите сумму Stars:",
         "games": "🎮 Игры\n\nВыберите игру:",
         "withdraw": "💸 Вывод\n\nВывод возможен только при балансе ≥ 50 Stars.\nНалог 10%.\n\nТекущий баланс: {balance} ⭐️",
-        "withdraw_ok": "✅ Заявка на вывод.\nБрутто: {gross} ⭐️\nНалог (10%): {tax} ⭐️\nНетто: {net} ⭐️",
+        "withdraw_ok": "✅ Заявка на вывод.\nБрутто: {gross} ⭐️\nНалог (10%): {tax} ⭐️\nНетто: {net} ⭐️\n\nОплата после подтверждения админом.",
         "withdraw_low": "❌ Баланс меньше 50 Stars. Вывод невозможен.",
         "football": "⚽ Футбол\n\nПрогноз: Вне или Гол? (1.6x)",
         "basketball": "🏀 Баскетбол\n\nПрогноз: Вне или Гол? (1.6x)",
@@ -192,6 +222,29 @@ def lang_kb():
         [InlineKeyboardButton("🇷🇺 Русский", callback_data="setlang_ru")],
     ])
 
+# ---------- دستور تستی /give ----------
+async def give(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    if ADMIN_ID == 0 or update.effective_user.id != ADMIN_ID:
+        await update.message.reply_text("⛔ دسترسی ندارید.")
+        return
+
+    try:
+        amount = float(context.args[0]) if context.args else 100.0
+        if amount <= 0:
+            raise ValueError
+    except (ValueError, IndexError):
+        await update.message.reply_text("عدد درست بده، مثلا: /give 100")
+        return
+
+    db = load_db()
+    user = get_user(db, update.effective_user.id)
+    user["balance"] = round(user["balance"] + amount, 2)
+    save_db(db)
+
+    await update.message.reply_text(
+        f"✅ {fmt(amount)} ⭐️ اضافه شد.\n💰 موجودی جدید: {fmt(user['balance'])} ⭐️"
+    )
+
 # ---------- هندلرها ----------
 async def start(update: Update, context: ContextTypes.DEFAULT_TYPE):
     db = load_db()
@@ -207,14 +260,65 @@ async def on_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
     query = update.callback_query
     await query.answer()
     data = query.data
+
     db = load_db()
+
+    # --- هندلر ادمین برای برداشت‌ها ---
+    if data.startswith("adm_ok_") or data.startswith("adm_no_"):
+        if ADMIN_ID == 0 or query.from_user.id != ADMIN_ID:
+            await query.answer("⛔ فقط ادمین", show_alert=True)
+            return
+
+        action = "ok" if data.startswith("adm_ok_") else "no"
+        wid = data.replace("adm_ok_", "").replace("adm_no_", "")
+
+        withdrawals = db.get("_withdrawals", {})
+        req = withdrawals.get(wid)
+
+        if not req or req["status"] != "pending":
+            await query.edit_message_text("⚠️ این درخواست قبلاً پردازش شده.")
+            return
+
+        target_id = req["user_id"]
+        target_user = get_user(db, target_id)
+
+        if action == "ok":
+            req["status"] = "paid"
+            save_db(db)
+            await query.edit_message_text(
+                (query.message.text or "") + "\n\n✅ توسط ادمین پرداخت شد."
+            )
+            try:
+                await context.bot.send_message(
+                    chat_id=target_id,
+                    text=f"✅ درخواست برداشت شما پرداخت شد.\nمبلغ خالص: {fmt(req['net'])} ⭐️"
+                )
+            except Exception:
+                pass
+        else:
+            target_user["balance"] = round(target_user["balance"] + req["gross"], 2)
+            req["status"] = "rejected"
+            save_db(db)
+            await query.edit_message_text(
+                (query.message.text or "") + "\n\n❌ توسط ادمین رد شد و موجودی برگشت."
+            )
+            try:
+                await context.bot.send_message(
+                    chat_id=target_id,
+                    text=f"❌ درخواست برداشت شما رد شد.\n{fmt(req['gross'])} ⭐️ به موجودی‌تون برگشت."
+                )
+            except Exception:
+                pass
+        return
+
     user = get_user(db, query.from_user.id)
 
     if data == "main":
+        context.user_data["await_amount"] = False
         await query.edit_message_text(t(user, "welcome"), reply_markup=main_menu(user))
 
     elif data == "profile":
-        txt = t(user, "profile", uid=query.from_user.id, balance=user["balance"])
+        txt = t(user, "profile", uid=query.from_user.id, balance=fmt(user["balance"]))
         await query.edit_message_text(txt, reply_markup=back_kb(user))
 
     elif data == "lang":
@@ -227,6 +331,7 @@ async def on_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
         await query.edit_message_text(t(user, "welcome"), reply_markup=main_menu(user))
 
     elif data == "games":
+        context.user_data["await_amount"] = False
         await query.edit_message_text(t(user, "games"), reply_markup=games_kb(user))
 
     elif data == "charge":
@@ -255,17 +360,48 @@ async def on_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
         if user["balance"] < 50:
             await query.edit_message_text(t(user, "withdraw_low"), reply_markup=back_kb(user))
         else:
-            gross = user["balance"]
+            gross = round(user["balance"], 2)
             tax = round(gross * 0.1, 2)
             net = round(gross - tax, 2)
             user["balance"] = 0
             save_db(db)
+
+            wid = add_withdrawal(
+                db, query.from_user.id, query.from_user.username,
+                gross, tax, net
+            )
+
             await query.edit_message_text(
-                t(user, "withdraw_ok", gross=gross, tax=tax, net=net),
+                t(user, "withdraw_ok", gross=fmt(gross), tax=fmt(tax), net=fmt(net)),
                 reply_markup=back_kb(user)
             )
 
+            if ADMIN_ID:
+                admin_text = (
+                    "🔔 <b>درخواست برداشت جدید</b>\n\n"
+                    f"🆔 آیدی کاربر: <code>{query.from_user.id}</code>\n"
+                    f"👤 یوزرنیم: @{query.from_user.username or 'ندارد'}\n"
+                    f"💰 ناخالص: {fmt(gross)} ⭐️\n"
+                    f"🧾 مالیات ۱۰٪: {fmt(tax)} ⭐️\n"
+                    f"✅ خالص قابل پرداخت: {fmt(net)} ⭐️\n"
+                    f"🆔 شناسه درخواست: <code>{wid}</code>"
+                )
+                admin_kb = InlineKeyboardMarkup([
+                    [InlineKeyboardButton("✅ پرداخت شد", callback_data=f"adm_ok_{wid}"),
+                     InlineKeyboardButton("❌ رد و برگشت", callback_data=f"adm_no_{wid}")]
+                ])
+                try:
+                    await context.bot.send_message(
+                        chat_id=ADMIN_ID,
+                        text=admin_text,
+                        reply_markup=admin_kb,
+                        parse_mode="HTML"
+                    )
+                except Exception:
+                    pass
+
     elif data == "game_football":
+        context.user_data["await_amount"] = False
         await query.edit_message_text(t(user, "football"), reply_markup=InlineKeyboardMarkup([
             [InlineKeyboardButton(t(user, "goal"), callback_data="bet_fb_goal"),
              InlineKeyboardButton(t(user, "out"), callback_data="bet_fb_out")],
@@ -273,6 +409,7 @@ async def on_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
         ]))
 
     elif data == "game_basketball":
+        context.user_data["await_amount"] = False
         await query.edit_message_text(t(user, "basketball"), reply_markup=InlineKeyboardMarkup([
             [InlineKeyboardButton(t(user, "goal"), callback_data="bet_bb_goal"),
              InlineKeyboardButton(t(user, "out"), callback_data="bet_bb_out")],
@@ -280,6 +417,7 @@ async def on_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
         ]))
 
     elif data == "game_dice":
+        context.user_data["await_amount"] = False
         await query.edit_message_text(t(user, "dice"), reply_markup=InlineKeyboardMarkup([
             [InlineKeyboardButton(t(user, "exact"), callback_data="bet_dice_exact")],
             [InlineKeyboardButton(t(user, "odd_even"), callback_data="bet_dice_oe")],
@@ -287,9 +425,10 @@ async def on_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
         ]))
 
     elif data.startswith("bet_"):
-        # انتخاب نوع شرط -> درخواست مبلغ
         user["pending_bet"] = data
         save_db(db)
+        context.user_data["await_amount"] = False
+
         if data.endswith("exact"):
             kb = [[InlineKeyboardButton(str(i), callback_data=f"dice_num_{i}") for i in range(1, 7)]]
             kb.append([InlineKeyboardButton(t(user, "back"), callback_data="game_dice")])
@@ -301,7 +440,6 @@ async def on_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
                 [InlineKeyboardButton(t(user, "back"), callback_data="game_dice")],
             ]))
         else:
-            # برای فوتبال/بسکتبال انتخاب نهایی، مستقیم برو سراغ مبلغ
             context.user_data["await_amount"] = True
             await query.message.reply_text(t(user, "choose_amount"))
 
@@ -321,7 +459,6 @@ async def on_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
 
 # ---------- پردازش مبلغ شرط + ارسال ایموجی واقعی ----------
 def parse_choice(user, bet):
-    """برگردوندن نوع بازی، انتخاب کاربر و ضریب"""
     if bet.startswith("bet_fb_"):
         c = bet.split("_")[-1]
         return "football", c, 1.6, t(user, "res_goal" if c == "goal" else "res_out")
@@ -364,6 +501,8 @@ async def on_message(update: Update, context: ContextTypes.DEFAULT_TYPE):
     user["pending_bet"] = None
 
     game, choice_key, multiplier, choice_label = parse_choice(user, bet)
+    if not game:
+        return
 
     # کسر مبلغ شرط
     user["balance"] = round(user["balance"] - amount, 2)
@@ -371,15 +510,13 @@ async def on_message(update: Update, context: ContextTypes.DEFAULT_TYPE):
     # ارسال ایموجی واقعی
     if game == "football":
         msg = await context.bot.send_dice(chat_id=update.effective_chat.id, emoji="⚽")
-        val = msg.dice.value  # 1-5
-        # طبق انیمیشن تلگرام: 1=گل(داخل), 2=بیرون؟ در واقع 1 تا 5
-        # برای سادگی: 1 = گل, بقیه = بیرون (میتونید بر اساس نوع توپ تنظیم کنید)
-        result = "goal" if val == 1 else "out"
+        val = msg.dice.value
+        result = "goal" if val >= 4 else "out"
 
     elif game == "basketball":
         msg = await context.bot.send_dice(chat_id=update.effective_chat.id, emoji="🏀")
         val = msg.dice.value
-        result = "goal" if val == 1 else "out"
+        result = "goal" if val >= 4 else "out"
 
     elif game == "dice_exact":
         msg = await context.bot.send_dice(chat_id=update.effective_chat.id, emoji="🎲")
@@ -394,29 +531,32 @@ async def on_message(update: Update, context: ContextTypes.DEFAULT_TYPE):
     else:
         return
 
-    # تعیین برد/باخت
-    if game in ("football", "basketball"):
-        win = (choice_key == result)
-    elif game == "dice_exact":
-        win = (choice_key == result)
-    elif game == "dice_oe":
-        win = (choice_key == result)
-    else:
-        win = False
-
+    win = (choice_key == result)
     potential = round(amount * multiplier, 2)
+
+    # --- محدودیت حداکثر ۲ برد متوالی ---
+    if user.get("force_lose"):
+        win = False
+        user["force_lose"] = False
+        user["win_streak"] = 0
+    else:
+        if win:
+            user["win_streak"] = user.get("win_streak", 0) + 1
+            if user["win_streak"] >= 2:
+                user["force_lose"] = True
+        else:
+            user["win_streak"] = 0
 
     if win:
         profit = potential
         user["balance"] = round(user["balance"] + profit, 2)
-        text = t(user, "win_msg", profit=profit, choice=choice_label,
-                 bet=amount, balance=user["balance"])
+        text = t(user, "win_msg", profit=fmt(profit), choice=choice_label,
+                 bet=fmt(amount), balance=fmt(user["balance"]))
     else:
-        text = t(user, "lose_msg", potential=potential, choice=choice_label,
-                 bet=amount, balance=user["balance"])
+        text = t(user, "lose_msg", potential=fmt(potential), choice=choice_label,
+                 bet=fmt(amount), balance=fmt(user["balance"]))
 
     save_db(db)
-    # پیام نتیجه در پیام جدا (ایموجی دست‌نخورده می‌مونه)
     await update.message.reply_text(text, reply_markup=main_menu(user))
 
 # ---------- پرداخت Stars ----------
@@ -431,7 +571,7 @@ async def successful_payment(update: Update, context: ContextTypes.DEFAULT_TYPE)
     user["balance"] = round(user["balance"] + amount, 2)
     save_db(db)
     await update.message.reply_text(
-        t(user, "pay_success", amount=amount),
+        t(user, "pay_success", amount=fmt(amount)),
         reply_markup=main_menu(user)
     )
 
@@ -440,6 +580,7 @@ def main():
 
     app.add_handler(CommandHandler("start", start))
     app.add_handler(CommandHandler("menu", menu))
+    app.add_handler(CommandHandler("give", give))
     app.add_handler(CallbackQueryHandler(on_callback))
     app.add_handler(PreCheckoutQueryHandler(precheckout))
     app.add_handler(MessageHandler(filters.SUCCESSFUL_PAYMENT, successful_payment))
