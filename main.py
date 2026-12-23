@@ -1,8 +1,11 @@
 import os
 import json
 import time
+import shutil
+import tempfile
 import logging
 import sqlite3
+from contextlib import contextmanager
 from datetime import datetime
 
 from telegram import (
@@ -17,11 +20,19 @@ from telegram.ext import (
 from telegram.error import TelegramError
 
 # ========== CONFIG ==========
+# ⚠️ در Railway این‌ها رو در بخش Variables بذار:
+# BOT_TOKEN = توکن ربات
+# ADMIN_IDS = 8048110540
+# DB_PATH = /data/winner_gift.db  (بعد از ساختن Volume در مسیر /data)
 BOT_TOKEN = os.environ.get("BOT_TOKEN", "9175748918:AAFmXeJxDc8vmHENKqQbgnAFaml8qw6pA8k")
-ADMIN_IDS = [8048110540]
-CHANNELS = []
+ADMIN_IDS = [int(x) for x in os.environ.get("ADMIN_IDS", "8048110540").replace(" ", "").split(",") if x.strip()]
 
-BOT_USERNAME = "Giftdiamond_bot"
+BOT_USERNAME = "WinnerGiftOrg_Bot"
+CHANNELS = [
+    ("@WinnerGiftShop", "https://t.me/WinnerGiftShop"),
+    ("@WGBot_News", "https://t.me/WGBot_News"),
+    ("@beesNFT", "https://t.me/beesNFT"),
+]
 REFERRAL_POINTS = 1
 
 GIFTS = {
@@ -30,7 +41,11 @@ GIFTS = {
     "50_star": {"cost": 62},
 }
 
-DB_PATH = "winner_gift.db"
+BASE_DIR = os.path.dirname(os.path.abspath(__file__))
+DB_PATH = os.environ.get("DB_PATH", "winner_gift.db")
+if not os.path.isabs(DB_PATH):
+    DB_PATH = os.path.join(BASE_DIR, DB_PATH)
+
 logging.basicConfig(format="%(asctime)s - %(name)s - %(levelname)s - %(message)s", level=logging.INFO)
 logger = logging.getLogger(__name__)
 
@@ -65,9 +80,9 @@ T = {
         ),
         "shop_msg": (
             "قیمت گیفت های ۱۵ استارزی ← ۸۰ تومن🧸\n"
-            "قیمت گیفت های ۲۵ استارزی ← 130 تومن🌹\n"
-            "قیمت گیفت های ۵۰ استارزی ← 255 تومن🍾\n"
-            "قیمت گیفت های ۱۰۰ استارزی ← 510 تومن💎\n"
+            "قیمت گیفت های ۲۵ استارزی ← ۱۳۰ تومن🌹\n"
+            "قیمت گیفت های ۵۰ استارزی ← ۲۵۵ تومن🍾\n"
+            "قیمت گیفت های ۱۰۰ استارزی ← ۵۱۰ تومن💎\n"
             "جهت سفارش پیام دهید:\n@ItzTanilan"
         ),
         "invite_msg": (
@@ -105,7 +120,9 @@ T = {
             "/addstock 15 10 → افزودن ۱۰ گیفت ۱۵ استارزی\n"
             "/inventory → دیدن موجودی\n"
             "/addpoints <id> <count> → افزودن امتیاز\n"
-            "/setpoints <id> <count> → تنظیم امتیاز"
+            "/setpoints <id> <count> → تنظیم امتیاز\n"
+            "/backup → دانلود بکاپ دیتابیس\n"
+            "/restore → آپلود و بازیابی دیتابیس"
         ),
         "admin_pending_btn": "📋 سفارش‌های در انتظار ({pending})",
         "admin_users_btn": "👥 لیست کاربران و زیرمجموعه‌ها",
@@ -267,7 +284,9 @@ T = {
             "/addstock 15 10 → Add 10 gifts of 15-star\n"
             "/inventory → View inventory\n"
             "/addpoints <id> <count> → Add points\n"
-            "/setpoints <id> <count> → Set points"
+            "/setpoints <id> <count> → Set points\n"
+            "/backup → Download database backup\n"
+            "/restore → Upload and restore database"
         ),
         "admin_pending_btn": "📋 Pending orders ({pending})",
         "admin_users_btn": "👥 Users & referrals",
@@ -429,7 +448,9 @@ T = {
             "/addstock 15 10 → Добавить 10 подарков на 15 звезд\n"
             "/inventory → Просмотр наличия\n"
             "/addpoints <id> <count> → Добавить баллы\n"
-            "/setpoints <id> <count> → Установить баллы"
+            "/setpoints <id> <count> → Установить баллы\n"
+            "/backup → Скачать бэкап базы\n"
+            "/restore → Загрузить и восстановить базу"
         ),
         "admin_pending_btn": "📋 Ожидающие заказы ({pending})",
         "admin_users_btn": "👥 Пользователи и рефералы",
@@ -460,7 +481,7 @@ T = {
             "Текущие баллы: {pts}\n"
             "Требуется: {cost}\n\n"
             "Отклоните заказ или пополните баллы."
-        ),
+            ),
         "stock_msg_new": "📦 Новое наличие: {stock}",
         "stock_zero_warn": "⚠️ Внимание: наличие было равно нулю! Пополните вручную.",
         "approved_admin_msg": (
@@ -479,7 +500,7 @@ T = {
             "❌ Ваш заказ #{oid} отклонен.\n"
             "Баллы не списывались, вы можете заказать снова 🪙"
         ),
-          "users_no_more": "Нет пользователей.",
+        "users_no_more": "Нет пользователей.",
         "users_list_title": "👥 Пользователи ({total}) - Страница {page}:",
         "btn_prev": "⬅️ Назад",
         "btn_next": "Далее ➡️",
@@ -715,14 +736,74 @@ def gt(lang, key, **kwargs):
     data = GAME_T.get(lang, GAME_T["fa"])
     text = data.get(key, GAME_T["fa"].get(key, key))
     return text.format(**kwargs) if kwargs else text
+
+
+# ========== DB BACKUP TRANSLATIONS ==========
+DB_T = {
+    "fa": {
+        "admin_db_btn": "🗄 دیتابیس و بکاپ",
+        "db_menu_text": "🗄 مدیریت دیتابیس\n\n📁 مسیر: {path}\n📦 حجم: {size} KB\n\n⚠️ قبل از خاموش کردن یا ری‌دپلوی سرور حتماً «دانلود دیتابیس» رو بزن تا امتیازها، استارزها، سفارش‌ها و کاربران از دست نرن.\n\nبرای برگرداندن بکاپ، «آپلود دیتابیس» رو بزن و فایل .db رو بفرست.",
+        "db_download_btn": "📥 دانلود دیتابیس",
+        "db_upload_btn": "📤 آپلود دیتابیس",
+        "db_caption": "🗄 بکاپ کامل دیتابیس (امتیازها، استارزها، سفارش‌ها، کاربران)",
+        "db_upload_prompt": "📤 فایل دیتابیس (.db) رو همین‌جا بفرست.\n⚠️ دیتابیس فعلی قبل از جایگزینی به صورت خودکار ذخیره می‌شه.\n\nبرای لغو /cancel بزن.",
+        "db_upload_invalid": "❌ فایل باید پسوند .db داشته باشه و دیتابیس معتبر باشه.",
+        "db_upload_success": "✅ دیتابیس با موفقیت جایگزین شد.\n📁 {path}",
+        "db_error": "❌ خطا: {err}",
+        "db_auto_caption": "🗄 بکاپ خودکار قبل از خاموش شدن سرور",
+    },
+    "en": {
+        "admin_db_btn": "🗄 Database & Backup",
+        "db_menu_text": "🗄 Database management\n\n📁 Path: {path}\n📦 Size: {size} KB\n\n⚠️ Before shutting down or redeploying the server, tap «Download database» to save points, Stars, orders and users.\n\nTo restore a backup, tap «Upload database» and send the .db file.",
+        "db_download_btn": "📥 Download database",
+        "db_upload_btn": "📤 Upload database",
+        "db_caption": "🗄 Full database backup (points, Stars, orders, users)",
+        "db_upload_prompt": "📤 Send the database (.db) file here.\n⚠️ Current database will be saved automatically before replacement.\n\nTo cancel: /cancel",
+        "db_upload_invalid": "❌ File must be a valid .db database.",
+        "db_upload_success": "✅ Database replaced successfully.\n📁 {path}",
+        "db_error": "❌ Error: {err}",
+        "db_auto_caption": "🗄 Auto backup before server shutdown",
+    },
+    "ru": {
+        "admin_db_btn": "🗄 База данных и бэкап",
+        "db_menu_text": "🗄 Управление базой данных\n\n📁 Путь: {path}\n📦 Размер: {size} KB\n\n⚠️ Перед выключением или редеплоем сервера нажмите «Скачать базу», чтобы сохранить баллы, Stars, заказы и пользователей.\n\nДля восстановления нажмите «Загрузить базу» и отправьте .db файл.",
+        "db_download_btn": "📥 Скачать базу",
+        "db_upload_btn": "📤 Загрузить базу",
+        "db_caption": "🗄 Полный бэкап базы (баллы, Stars, заказы, пользователи)",
+        "db_upload_prompt": "📤 Отправьте сюда файл базы (.db).\n⚠️ Текущая база будет сохранена автоматически перед заменой.\n\nДля отмены: /cancel",
+        "db_upload_invalid": "❌ Файл должен быть корректной базой .db.",
+        "db_upload_success": "✅ База данных успешно заменена.\n📁 {path}",
+        "db_error": "❌ Ошибка: {err}",
+        "db_auto_caption": "🗄 Автобэкап перед выключением сервера",
+    },
+}
+
+
+def dt(lang, key, **kwargs):
+    data = DB_T.get(lang, DB_T["fa"])
+    text = data.get(key, DB_T["fa"].get(key, key))
+    return text.format(**kwargs) if kwargs else text
+
+
 # ========== DB ==========
+@contextmanager
 def db():
-    conn = sqlite3.connect(DB_PATH)
+    conn = sqlite3.connect(DB_PATH, timeout=30)
     conn.row_factory = sqlite3.Row
-    return conn
+    try:
+        yield conn
+        conn.commit()
+    except Exception:
+        conn.rollback()
+        raise
+    finally:
+        conn.close()
 
 
 def init_db():
+    d = os.path.dirname(os.path.abspath(DB_PATH))
+    if d:
+        os.makedirs(d, exist_ok=True)
     with db() as conn:
         conn.execute("""CREATE TABLE IF NOT EXISTS users (
             user_id INTEGER PRIMARY KEY,
@@ -884,7 +965,8 @@ def deduct_stock(gift_type):
     with db() as conn:
         conn.execute("UPDATE inventory SET stock = MAX(0, stock - 1) WHERE gift_type=?", (gift_type,))
         conn.commit()
-# ---- Game DB helpers ----
+
+
 def get_game_user(uid):
     u = get_user(uid)
     if not u:
@@ -1140,6 +1222,144 @@ async def execute_bet(context: ContextTypes.DEFAULT_TYPE, chat_id: int, user: di
         text=text,
         reply_markup=game_result_kb(lang)
     )
+
+
+# ========== DB BACKUP / RESTORE ==========
+def backup_db_file(dest_path):
+    src = sqlite3.connect(DB_PATH)
+    dst = sqlite3.connect(dest_path)
+    try:
+        src.backup(dst)
+    finally:
+        dst.close()
+        src.close()
+
+
+async def send_db_to_chat(bot, chat_id, caption):
+    tmp = os.path.join(tempfile.gettempdir(), f"winner_gift_backup_{int(time.time())}.db")
+    backup_db_file(tmp)
+    try:
+        with open(tmp, "rb") as f:
+            await bot.send_document(
+                chat_id=chat_id,
+                document=f,
+                filename="winner_gift.db",
+                caption=caption
+            )
+    finally:
+        try:
+            os.remove(tmp)
+        except Exception:
+            pass
+
+
+async def on_shutdown_backup(application):
+    try:
+        auto_dir = os.path.dirname(os.path.abspath(DB_PATH))
+        auto_path = os.path.join(auto_dir, "winner_gift_autobackup.db")
+        backup_db_file(auto_path)
+        for aid in ADMIN_IDS:
+            try:
+                lang = get_lang(aid)
+                await send_db_to_chat(application.bot, aid, dt(lang, "db_auto_caption"))
+            except Exception as e:
+                logger.error(f"Auto backup send failed: {e}")
+    except Exception as e:
+        logger.error(f"Auto backup failed: {e}")
+
+
+@admin_only
+async def cmd_backup(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    lang = get_lang(update.effective_user.id)
+    try:
+        await send_db_to_chat(context.bot, update.effective_chat.id, dt(lang, "db_caption"))
+    except Exception as e:
+        await update.message.reply_text(dt(lang, "db_error", err=str(e)))
+
+
+@admin_only
+async def cmd_restore(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    lang = get_lang(update.effective_user.id)
+    admin_states[update.effective_user.id] = "restore_db"
+    await update.message.reply_text(dt(lang, "db_upload_prompt"))
+
+
+@admin_only
+async def ad_db(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    q = update.callback_query
+    await q.answer()
+    lang = get_lang(q.from_user.id)
+    try:
+        size_kb = round(os.path.getsize(DB_PATH) / 1024, 1)
+    except Exception:
+        size_kb = 0
+    kb = InlineKeyboardMarkup([
+        [InlineKeyboardButton(dt(lang, "db_download_btn"), callback_data="ad_db_download")],
+        [InlineKeyboardButton(dt(lang, "db_upload_btn"), callback_data="ad_db_upload")],
+        [InlineKeyboardButton(t(lang, "btn_back"), callback_data="ad_back")],
+    ])
+    await safe_edit(q, dt(lang, "db_menu_text", path=DB_PATH, size=size_kb), reply_markup=kb)
+
+
+@admin_only
+async def ad_db_download(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    q = update.callback_query
+    await q.answer()
+    lang = get_lang(q.from_user.id)
+    try:
+        await send_db_to_chat(context.bot, q.from_user.id, dt(lang, "db_caption"))
+    except Exception as e:
+        await context.bot.send_message(q.from_user.id, dt(lang, "db_error", err=str(e)))
+
+
+@admin_only
+async def ad_db_upload(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    q = update.callback_query
+    await q.answer()
+    lang = get_lang(q.from_user.id)
+    admin_states[q.from_user.id] = "restore_db"
+    kb = InlineKeyboardMarkup([[InlineKeyboardButton(t(lang, "btn_back"), callback_data="ad_back")]])
+    await safe_edit(q, dt(lang, "db_upload_prompt"), reply_markup=kb)
+
+
+async def on_document(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    u = update.effective_user
+    if u.id not in ADMIN_IDS:
+        return
+    if admin_states.get(u.id) != "restore_db":
+        return
+    lang = get_lang(u.id)
+    doc = update.message.document
+    if not doc or not (doc.file_name or "").lower().endswith(".db"):
+        await update.message.reply_text(dt(lang, "db_upload_invalid"))
+        return
+    tmp = os.path.join(tempfile.gettempdir(), f"restore_tmp_{int(time.time())}.db")
+    try:
+        tg_file = await doc.get_file()
+        await tg_file.download_to_drive(tmp)
+        conn = sqlite3.connect(tmp)
+        try:
+            tables = {r[0] for r in conn.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+        finally:
+            conn.close()
+        if "users" not in tables:
+            raise ValueError("not a valid winner_gift database")
+        try:
+            if os.path.exists(DB_PATH):
+                shutil.copy2(DB_PATH, os.path.join(os.path.dirname(os.path.abspath(DB_PATH)), "winner_gift_before_restore.db"))
+        except Exception:
+            pass
+        os.replace(tmp, DB_PATH)
+        init_db()
+        admin_states.pop(u.id, None)
+        await update.message.reply_text(dt(lang, "db_upload_success", path=DB_PATH))
+    except Exception as e:
+        try:
+            if os.path.exists(tmp):
+                os.remove(tmp)
+        except Exception:
+            pass
+        await update.message.reply_text(dt(lang, "db_error", err=str(e)))
 # ========== LANGUAGE HANDLERS ==========
 async def cmd_lang(update: Update, context: ContextTypes.DEFAULT_TYPE):
     u = update.effective_user
@@ -1267,8 +1487,6 @@ async def cmd_menu(update: Update, context: ContextTypes.DEFAULT_TYPE):
     if not get_user(u.id):
         add_user(u.id, u.username, u.first_name)
     lang = get_lang(u.id)
-    gu = get_game_user(u.id)
-    gu["lang"] = lang
     await update.message.reply_text(gt(lang, "welcome"), reply_markup=game_main_menu(lang))
 
 
@@ -1316,7 +1534,10 @@ async def on_message(update: Update, context: ContextTypes.DEFAULT_TYPE):
 
     lang = user["lang"]
 
-    # حالت انتقال امتیاز ادمین
+    if u.id in ADMIN_IDS and admin_states.get(u.id) == "restore_db":
+        await update.message.reply_text(dt(lang, "db_upload_prompt"))
+        return
+
     if u.id in ADMIN_IDS and admin_states.get(u.id) == "transfer":
         trans = str.maketrans("۰۱۲۳۴۵۶۷۸۹٠١٢٣٤٥٦٧٨٩", "01234567890123456789")
         norm = text.translate(trans)
@@ -1355,7 +1576,6 @@ async def on_message(update: Update, context: ContextTypes.DEFAULT_TYPE):
             await update.message.reply_text(t(lang, "transfer_deducted", amt=abs(amount), uid=target_id))
         return
 
-    # --- Game: awaiting topup amount ---
     if context.user_data.get("await_topup"):
         trans = str.maketrans("۰۱۲۳۴۵۶۷۸۹٠١٢٣٤٥٦٧٨٩", "01234567890123456789")
         raw = text.strip().replace(",", "").translate(trans)
@@ -1383,7 +1603,6 @@ async def on_message(update: Update, context: ContextTypes.DEFAULT_TYPE):
         )
         return
 
-    # --- Game: awaiting bet amount ---
     if context.user_data.get("await_amount"):
         trans = str.maketrans("۰۱۲۳۴۵۶۷۸۹٠١٢٣٤٥٦٧٨٩", "01234567890123456789")
         norm = text.strip().replace(",", ".").translate(trans)
@@ -1437,8 +1656,6 @@ async def on_message(update: Update, context: ContextTypes.DEFAULT_TYPE):
         )
 
     elif text in ("بازی‌ها🎮", "Games🎮", "Игры🎮"):
-        gu = get_game_user(u.id)
-        gu["lang"] = lang
         await update.message.reply_text(
             gt(lang, "welcome"),
             reply_markup=game_main_menu(lang)
@@ -1504,14 +1721,11 @@ async def back_gifts_cb(update: Update, context: ContextTypes.DEFAULT_TYPE):
     u = update.effective_user
     lang = get_lang(u.id)
     await safe_edit(q, gifts_menu_text(u.id, lang), reply_markup=build_gifts_keyboard(lang))
-
-
 # ========== GAME CALLBACK ==========
 async def game_cb(update: Update, context: ContextTypes.DEFAULT_TYPE):
     q = update.callback_query
     data = q.data
 
-    # --- admin withdrawal approve/reject ---
     if data.startswith("adm_ok_") or data.startswith("adm_no_"):
         admin_lang = get_lang(q.from_user.id)
         if q.from_user.id not in ADMIN_IDS:
@@ -1758,7 +1972,7 @@ async def successful_payment(update: Update, context: ContextTypes.DEFAULT_TYPE)
     )
 
 
-# ========== ADMIN PANEL (existing) ==========
+# ========== ADMIN PANEL ==========
 def admin_home(lang):
     pending = get_pending_orders()
     users = get_all_users()
@@ -1768,6 +1982,7 @@ def admin_home(lang):
         [InlineKeyboardButton(t(lang, "admin_users_btn"), callback_data="ad_users_0")],
         [InlineKeyboardButton(t(lang, "admin_transfer_btn"), callback_data="ad_transfer")],
         [InlineKeyboardButton(t(lang, "admin_inventory_btn"), callback_data="ad_inventory")],
+        [InlineKeyboardButton(dt(lang, "admin_db_btn"), callback_data="ad_db")],
     ]
     return text, InlineKeyboardMarkup(btns)
 
@@ -2110,6 +2325,7 @@ async def cmd_addpoints(update: Update, context: ContextTypes.DEFAULT_TYPE):
     except TelegramError:
         pass
 
+
 @admin_only
 async def cmd_setpoints(update: Update, context: ContextTypes.DEFAULT_TYPE):
     lang = get_lang(update.effective_user.id)
@@ -2141,6 +2357,7 @@ def main():
         .read_timeout(30)
         .write_timeout(30)
         .pool_timeout(30)
+        .post_shutdown(on_shutdown_backup)
         .build()
     )
 
@@ -2150,6 +2367,8 @@ def main():
     app.add_handler(CommandHandler("cancel", cmd_cancel))
     app.add_handler(CommandHandler("menu", cmd_menu))
     app.add_handler(CommandHandler("give", cmd_give))
+    app.add_handler(CommandHandler("backup", cmd_backup))
+    app.add_handler(CommandHandler("restore", cmd_restore))
     app.add_handler(CommandHandler("addstock", cmd_addstock))
     app.add_handler(CommandHandler("inventory", cmd_inventory))
     app.add_handler(CommandHandler("addpoints", cmd_addpoints))
@@ -2168,12 +2387,16 @@ def main():
     app.add_handler(CallbackQueryHandler(ad_user, pattern="^ad_user_"))
     app.add_handler(CallbackQueryHandler(ad_transfer, pattern="^ad_transfer$"))
     app.add_handler(CallbackQueryHandler(ad_inventory, pattern="^ad_inventory$"))
+    app.add_handler(CallbackQueryHandler(ad_db, pattern="^ad_db$"))
+    app.add_handler(CallbackQueryHandler(ad_db_download, pattern="^ad_db_download$"))
+    app.add_handler(CallbackQueryHandler(ad_db_upload, pattern="^ad_db_upload$"))
 
     app.add_handler(CallbackQueryHandler(game_cb, pattern="^(main|profile|charge|withdraw|lang|games|repeat_bet)$"))
     app.add_handler(CallbackQueryHandler(game_cb, pattern="^(game_|bet_|dice_|adm_ok_|adm_no_|setlang_)"))
 
     app.add_handler(PreCheckoutQueryHandler(precheckout))
     app.add_handler(MessageHandler(filters.SUCCESSFUL_PAYMENT, successful_payment))
+    app.add_handler(MessageHandler(filters.Document.ALL, on_document))
     app.add_handler(MessageHandler(filters.TEXT & ~filters.COMMAND, on_message))
 
     logger.info("Bot started...")
