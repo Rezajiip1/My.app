@@ -19,6 +19,7 @@ from telegram.error import TelegramError
 # ========== CONFIG ==========
 BOT_TOKEN = os.environ.get("BOT_TOKEN", "9175748918:AAFmXeJxDc8vmHENKqQbgnAFaml8qw6pA8k")
 ADMIN_IDS = [8048110540]
+CHANNELS = []
 
 BOT_USERNAME = "WinnerGiftOrg_Bot"
 REFERRAL_POINTS = 1
