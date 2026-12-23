@@ -21,10 +21,6 @@ BOT_TOKEN = os.environ.get("BOT_TOKEN", "9175748918:AAFmXeJxDc8vmHENKqQbgnAFaml8
 ADMIN_IDS = [8048110540]
 
 BOT_USERNAME = "WinnerGiftOrg_Bot"
-CHANNELS = [
-    ("@WGBot_News", "https://t.me/WGBot_News"),
-    ("@beesNFT", "https://t.me/beesNFT"),
-]
 REFERRAL_POINTS = 1
 
 GIFTS = {
