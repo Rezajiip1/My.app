@@ -20,15 +20,12 @@ from telegram.ext import (
 from telegram.error import TelegramError
 
 # ========== CONFIG ==========
-# ⚠️ در Railway این‌ها رو در بخش Variables بذار:
-# BOT_TOKEN = توکن ربات
-# ADMIN_IDS = 8048110540
-# DB_PATH = /data/winner_gift.db  (بعد از ساختن Volume در مسیر /data)
 BOT_TOKEN = os.environ.get("BOT_TOKEN", "9175748918:AAFmXeJxDc8vmHENKqQbgnAFaml8qw6pA8k")
 ADMIN_IDS = [int(x) for x in os.environ.get("ADMIN_IDS", "8048110540").replace(" ", "").split(",") if x.strip()]
 
 BOT_USERNAME = "WinnerGiftOrg_Bot"
 CHANNELS = [
+    ("@WinnerGiftShop", "https://t.me/WinnerGiftShop"),
     ("@WGBot_News", "https://t.me/WGBot_News"),
     ("@beesNFT", "https://t.me/beesNFT"),
 ]
@@ -87,7 +84,8 @@ T = {
         "invite_msg": (
             "🔗 لینک دعوت اختصاصی کاربر:\n{link}\n\n"
             "👥 تعداد رفرال های کاربر: {count}\n\n"
-            "دوستات رو دعوت کن ، هدیه بگیر🎁"
+            "دوستات رو دعوت کن ، هدیه بگیر🎁\n"
+            "💰 از هر بازی رفرالت ۱۰٪ کمیسیون می‌گیری!"
         ),
         "gift_15_star": "گیفت ۱۵ استارزی 🧸",
         "gift_25_star": "گیفت ۲۵ استارزی 🌹",
@@ -251,7 +249,8 @@ T = {
         "invite_msg": (
             "🔗 Your personal invite link:\n{link}\n\n"
             "👥 Your referrals count: {count}\n\n"
-            "Invite your friends and get rewards🎁"
+            "Invite your friends and get rewards🎁\n"
+            "💰 Get 10% commission from their game bets!"
         ),
         "gift_15_star": "15-Star Gift 🧸",
         "gift_25_star": "25-Star Gift 🌹",
@@ -415,7 +414,8 @@ T = {
         "invite_msg": (
             "🔗 Ваша персональная ссылка для приглашения:\n{link}\n\n"
             "👥 Количество ваших рефералов: {count}\n\n"
-            "Приглашайте друзей и получайте награды🎁"
+            "Приглашайте друзей и получайте награды🎁\n"
+            "💰 Получайте 10% комиссии с их игровых ставок!"
         ),
         "gift_15_star": "Подарок на 15 звезд 🧸",
         "gift_25_star": "Подарок на 25 звезд 🌹",
@@ -480,7 +480,7 @@ T = {
             "Текущие баллы: {pts}\n"
             "Требуется: {cost}\n\n"
             "Отклоните заказ или пополните баллы."
-            ),
+        ),
         "stock_msg_new": "📦 Новое наличие: {stock}",
         "stock_zero_warn": "⚠️ Внимание: наличие было равно нулю! Пополните вручную.",
         "approved_admin_msg": (
@@ -615,6 +615,7 @@ GAME_T = {
         "give_done": "✅ {amount} ⭐️ اضافه شد.\n💰 موجودی جدید: {balance} ⭐️",
         "access_denied": "⛔ دسترسی ندارید.",
         "bad_number": "عدد درست بده، مثلا: /give 100",
+        "commission_received": "🎁 شما ۱۰٪ کمیسیون از بازی دعوت‌شده‌تان دریافت کردید: +{amount} ⭐️",
     },
     "en": {
         "welcome": "Hello! Welcome to the games section.",
@@ -671,6 +672,7 @@ GAME_T = {
         "give_done": "✅ {amount} ⭐️ added.\n💰 New balance: {balance} ⭐️",
         "access_denied": "⛔ Access denied.",
         "bad_number": "Give a valid number, e.g. /give 100",
+        "commission_received": "🎁 You received 10% commission from your referral's game: +{amount} ⭐️",
     },
     "ru": {
         "welcome": "Здравствуйте! Добро пожаловать в раздел игр.",
@@ -727,6 +729,7 @@ GAME_T = {
         "give_done": "✅ {amount} ⭐️ добавлено.\n💰 Новый баланс: {balance} ⭐️",
         "access_denied": "⛔ Доступ запрещен.",
         "bad_number": "Введите корректное число, например: /give 100",
+        "commission_received": "🎁 Вы получили 10% комиссии от игры вашего реферала: +{amount} ⭐️",
     },
 }
 
@@ -735,7 +738,6 @@ def gt(lang, key, **kwargs):
     data = GAME_T.get(lang, GAME_T["fa"])
     text = data.get(key, GAME_T["fa"].get(key, key))
     return text.format(**kwargs) if kwargs else text
-
 
 # ========== DB BACKUP TRANSLATIONS ==========
 DB_T = {
@@ -1170,6 +1172,25 @@ async def execute_bet(context: ContextTypes.DEFAULT_TYPE, chat_id: int, user: di
     user["pending_bet"] = None
     user["balance"] = round(float(user["balance"]) - amount, 2)
 
+    # --- Referral commission: 10% of bet amount to referrer ---
+    ref_id = user.get("referred_by")
+    if ref_id and ref_id != uid:
+        ref_row = get_user(ref_id)
+        if ref_row:
+            ref_game = get_game_user(ref_id)
+            commission = round(amount * 0.1, 2)
+            if commission > 0:
+                ref_game["balance"] = round(ref_game["balance"] + commission, 2)
+                save_game_user(ref_id, ref_game)
+                ref_lang = ref_game.get("lang", "fa")
+                try:
+                    await context.bot.send_message(
+                        chat_id=ref_id,
+                        text=gt(ref_lang, "commission_received", amount=fmt(commission))
+                    )
+                except TelegramError:
+                    pass
+
     if game == "football":
         msg = await context.bot.send_dice(chat_id=chat_id, emoji="⚽")
         val = msg.dice.value
@@ -1359,7 +1380,9 @@ async def on_document(update: Update, context: ContextTypes.DEFAULT_TYPE):
         except Exception:
             pass
         await update.message.reply_text(dt(lang, "db_error", err=str(e)))
-# ========== LANGUAGE HANDLERS ==========
+
+
+# ========== LANGUAGE HANDLERS =========
 async def cmd_lang(update: Update, context: ContextTypes.DEFAULT_TYPE):
     u = update.effective_user
     if not get_user(u.id):
@@ -1720,6 +1743,8 @@ async def back_gifts_cb(update: Update, context: ContextTypes.DEFAULT_TYPE):
     u = update.effective_user
     lang = get_lang(u.id)
     await safe_edit(q, gifts_menu_text(u.id, lang), reply_markup=build_gifts_keyboard(lang))
+
+
 # ========== GAME CALLBACK ==========
 async def game_cb(update: Update, context: ContextTypes.DEFAULT_TYPE):
     q = update.callback_query
