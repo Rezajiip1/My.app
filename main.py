@@ -25,7 +25,6 @@ ADMIN_IDS = [int(x) for x in os.environ.get("ADMIN_IDS", "8048110540").replace("
 
 BOT_USERNAME = "WinnerGiftOrg_Bot"
 CHANNELS = [
-    ("@WinnerGiftShop", "https://t.me/WinnerGiftShop"),
     ("@WGBot_News", "https://t.me/WGBot_News"),
     ("@beesNFT", "https://t.me/beesNFT"),
 ]
