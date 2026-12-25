@@ -23,7 +23,7 @@ from telegram.error import TelegramError
 BOT_TOKEN = os.environ.get("BOT_TOKEN", "9175748918:AAFmXeJxDc8vmHENKqQbgnAFaml8qw6pA8k")
 ADMIN_IDS = [int(x) for x in os.environ.get("ADMIN_IDS", "8048110540").replace(" ", "").split(",") if x.strip()]
 
-BOT_USERNAME = "WinnerGiftOrg_Bot"
+BOT_USERNAME = "RayaGiftBot"
 CHANNELS = [
     ("@WGBot_News", "https://t.me/WGBot_News"),
     ("@beesNFT", "https://t.me/beesNFT"),
