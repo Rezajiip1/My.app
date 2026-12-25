@@ -26,7 +26,6 @@ ADMIN_IDS = [int(x) for x in os.environ.get("ADMIN_IDS", "8048110540").replace("
 BOT_USERNAME = "RayaGiftBot"
 CHANNELS = [
     ("@WGBot_News", "https://t.me/WGBot_News"),
-    ("@beesNFT", "https://t.me/beesGAP"),
 ]
 REFERRAL_POINTS = 1
 
